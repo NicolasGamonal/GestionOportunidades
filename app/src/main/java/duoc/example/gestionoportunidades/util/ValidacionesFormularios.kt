@@ -22,7 +22,9 @@ package duoc.example.gestionoportunidades.util
 enum class CampoOportunidad {
     NOMBRE, TIPO, ORGANIZACION, DETECCION, INICIO, TERMINO, COMUNA, PUBLICO, COSTO, OBSERVACIONES,
     // Campos agregados para las historias HU-03, HU-08, HU-10 y HU-11
-    DESCRIPCION, FUENTE, HORA_TERMINO, PUBLICO_OBJETIVO, CONDICIONES, REQUISITOS, ESPACIOS
+    DESCRIPCION, FUENTE, HORA_TERMINO, PUBLICO_OBJETIVO, CONDICIONES, REQUISITOS, ESPACIOS,
+    // Ejecutivo responsable: obligatorio solo cuando un supervisor crea la oportunidad
+    RESPONSABLE
 }
 
 enum class CampoOrganizacion { NOMBRE, TIPO, RUBRO, COMUNA }
@@ -91,7 +93,11 @@ object ValidacionesFormularios {
         publicoObjetivo: String,
         condicionesParticipacion: String,
         requisitos: String,
-        espaciosDisponibles: String
+        espaciosDisponibles: String,
+        // Solo se valida si requiereResponsable (supervisor creando). Con los valores por defecto
+        // el comportamiento anterior no cambia.
+        idResponsable: Long? = null,
+        requiereResponsable: Boolean = false
     ): Map<CampoOportunidad, String> = listOf<Pair<CampoOportunidad, String?>>(
         CampoOportunidad.NOMBRE to (
                 Validaciones.validarObligatorio(nombre, "El nombre")
@@ -127,7 +133,10 @@ object ValidacionesFormularios {
                 ),
         CampoOportunidad.CONDICIONES to Validaciones.validarLongitudMax(condicionesParticipacion, TEXTO_LARGO_MAX, "Las condiciones"),
         CampoOportunidad.REQUISITOS to Validaciones.validarLongitudMax(requisitos, TEXTO_LARGO_MAX, "Los requisitos"),
-        CampoOportunidad.ESPACIOS to Validaciones.validarNumeroNoNegativo(espaciosDisponibles, "Los espacios disponibles")
+        CampoOportunidad.ESPACIOS to Validaciones.validarNumeroNoNegativo(espaciosDisponibles, "Los espacios disponibles"),
+        CampoOportunidad.RESPONSABLE to (
+                if (requiereResponsable) Validaciones.validarSeleccion(idResponsable, "Selecciona un responsable") else null
+                )
     ).soloErrores()
 
     // La comuna debe ser obligatoria y pertenecer al catálogo de comunas de Chile (util/Regiones.kt).

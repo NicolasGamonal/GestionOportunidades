@@ -60,7 +60,8 @@ object AppViewModelProvider {
             FormularioOportunidadViewModel(
                 createSavedStateHandle(),
                 app().container.oportunidadRepository,
-                app().container.organizacionRepository
+                app().container.organizacionRepository,
+                app().container.authRepository
             )
         }
         initializer { OrganizacionesViewModel(app().container.organizacionRepository) }

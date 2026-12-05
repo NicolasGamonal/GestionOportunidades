@@ -200,6 +200,27 @@ private fun ContenidoFormulario(
             )
         }
 
+        // --- RESPONSABLE ---
+        // Solo lo ve el supervisor al CREAR: elige el ejecutivo a cargo (el backend exige responsable).
+        // El ejecutivo que crea queda como responsable automáticamente, por eso no ve este campo.
+        if (ui.requiereResponsable) {
+            CampoDesplegable(
+                valor = ui.ejecutivos.firstOrNull { it.idUsuario == ui.idResponsable }?.nombreCompleto ?: "",
+                etiqueta = "Responsable",
+                opciones = ui.ejecutivos,
+                textoDe = { it.nombreCompleto },
+                error = errores[CampoOportunidad.RESPONSABLE],
+                onSeleccion = { viewModel.onResponsableChange(it.idUsuario) }
+            )
+            if (ui.ejecutivos.isEmpty()) {
+                Text(
+                    "No hay ejecutivos disponibles para asignar.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
         // --- FECHA DE DETECCIÓN ---
         // Date picker: cuándo se detectó la oportunidad.
         // Validación: debe ser <= fechaInicio (no se puede detectar después de que inicia).

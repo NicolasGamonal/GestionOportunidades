@@ -3,10 +3,12 @@ package duoc.example.gestionoportunidades.ui.oportunidades
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import duoc.example.gestionoportunidades.data.repository.AuthRepository
 import duoc.example.gestionoportunidades.data.repository.OportunidadRepository
 import duoc.example.gestionoportunidades.data.repository.OrganizacionRepository
 import duoc.example.gestionoportunidades.model.Oportunidad
 import duoc.example.gestionoportunidades.model.Organizacion
+import duoc.example.gestionoportunidades.model.Usuario
 import duoc.example.gestionoportunidades.ui.auth.SesionManager
 import duoc.example.gestionoportunidades.util.CampoOportunidad
 import duoc.example.gestionoportunidades.util.Catalogos
@@ -33,7 +35,7 @@ import java.time.LocalTime
 // - Cargar los datos existentes en modo edición (y verificar permisos de acceso).
 // - Guardar en Room (crear o actualizar) con la lógica de negocio:
 //   - El ejecutivo que crea queda como responsable.
-//   - El supervisor que crea deja la oportunidad sin asignar (idResponsable = null).
+//   - El supervisor que crea DEBE elegir un ejecutivo como responsable (el backend exige responsable).
 //   - Si la fecha no cambió respecto a la original, se conserva la hora (no se resetea a medianoche).
 // - Eliminar la oportunidad (solo en modo edición, con permisos y reglas del repositorio).
 // - Cargar la lista de organizaciones para el dropdown (reactivo: si se agrega una org,
@@ -101,6 +103,9 @@ data class FormularioUiState(
     val requisitos: String = "",
     // String porque viene de un campo de texto; se convierte a Int al guardar.
     val espaciosDisponibles: String = "0",
+    // Responsable (ejecutivo asignado). El backend lo exige: un ejecutivo que crea queda como
+    // responsable automáticamente; un supervisor que crea debe elegirlo aquí (null = sin elegir).
+    val idResponsable: Long? = null,
 
     // --- ERRORES DE VALIDACIÓN ---
     // Mapa de campo → mensaje de error. Si un campo no tiene clave en el mapa, es válido.
@@ -110,6 +115,11 @@ data class FormularioUiState(
     // --- DATOS DE APOYO ---
     // Lista de organizaciones para el dropdown (viene de Room, se actualiza en tiempo real)
     val organizaciones: List<Organizacion> = emptyList(),
+    // Ejecutivos disponibles para el selector de responsable (solo se cargan si requiereResponsable).
+    val ejecutivos: List<Usuario> = emptyList(),
+    // true si el selector de responsable se muestra y es obligatorio:
+    // solo cuando un SUPERVISOR crea una oportunidad (en edición el responsable no cambia aquí).
+    val requiereResponsable: Boolean = false,
 
     // --- ESTADO DE LA PANTALLA ---
     // true si es modo edición (id > 0). Cambia el texto del botón y muestra "Eliminar".
@@ -140,7 +150,12 @@ class FormularioOportunidadViewModel(
 
     // Repositorio de organizaciones: para cargar la lista del dropdown.
     // No es private porque se usa dentro del init (fuera del alcance de las funciones).
-    organizacionRepository: OrganizacionRepository
+    organizacionRepository: OrganizacionRepository,
+
+    // Repositorio de usuarios: para cargar los ejecutivos del selector de responsable.
+    // Tiene valor por defecto (igual que los repositorios) para no romper quien construye este
+    // ViewModel con solo dos repositorios; AppViewModelProvider lo inyecta desde AppContainer.
+    authRepository: AuthRepository = AuthRepository()
 ) : ViewModel() {
 
     // El id de la oportunidad a editar, o -1 si es creación nueva.
@@ -162,7 +177,9 @@ class FormularioOportunidadViewModel(
         FormularioUiState(
             esEdicion = idEdicion > 0,
             cargando = idEdicion > 0,
-            fechaDeteccion = hoyComoFechaCorta()  // Pre-llena con la fecha de hoy
+            fechaDeteccion = hoyComoFechaCorta(),  // Pre-llena con la fecha de hoy
+            // El supervisor que CREA debe elegir responsable (el backend no acepta oportunidades sin responsable)
+            requiereResponsable = idEdicion <= 0 && SesionManager.getRol() == "SUPERVISOR"
         )
     )
 
@@ -181,7 +198,16 @@ class FormularioOportunidadViewModel(
             }
         }
 
-        // 2. Si es modo edición, cargar los datos de la oportunidad existente.
+        // 2. Si el supervisor está creando, cargar los ejecutivos para el selector de responsable.
+        if (_uiState.value.requiereResponsable) {
+            viewModelScope.launch {
+                authRepository.obtenerEjecutivos().collect { lista ->
+                    _uiState.update { it.copy(ejecutivos = lista) }
+                }
+            }
+        }
+
+        // 3. Si es modo edición, cargar los datos de la oportunidad existente.
         if (idEdicion > 0) cargarParaEdicion()
     }
 
@@ -275,6 +301,9 @@ class FormularioOportunidadViewModel(
 
     // Organización: selección desde dropdown (pasa el id, no el objeto)
     fun onOrganizacionChange(id: Long) = editar(CampoOportunidad.ORGANIZACION) { it.copy(idOrganizacion = id) }
+
+    // Responsable: selección desde dropdown de ejecutivos (pasa el id del usuario)
+    fun onResponsableChange(id: Long) = editar(CampoOportunidad.RESPONSABLE) { it.copy(idResponsable = id) }
 
     // Fecha de detección: selección desde date picker (formato "dd/MM/yyyy")
     fun onDeteccionChange(v: String) = editar(CampoOportunidad.DETECCION) { it.copy(fechaDeteccion = v) }
@@ -395,7 +424,9 @@ class FormularioOportunidadViewModel(
             publicoObjetivo = s.publicoObjetivo,
             condicionesParticipacion = s.condicionesParticipacion,
             requisitos = s.requisitos,
-            espaciosDisponibles = s.espaciosDisponibles
+            espaciosDisponibles = s.espaciosDisponibles,
+            idResponsable = s.idResponsable,
+            requiereResponsable = s.requiereResponsable
         )
         if (errores.isNotEmpty()) {
             // Se marcan los errores y se conservan todos los valores escritos
@@ -446,10 +477,10 @@ class FormularioOportunidadViewModel(
             // Lógica de negocio para el responsable:
             // - Si es edición → se conserva el responsable original (no se reasigna desde el formulario)
             // - Si es creación y el usuario es EJECUTIVO → queda asignado a él
-            // - Si es creación y el usuario es SUPERVISOR → se deja sin asignar (null)
-            //   (el supervisor la asigna después desde el panel)
+            // - Si es creación y el usuario es SUPERVISOR → el ejecutivo que eligió en el selector
+            //   (obligatorio: lo valida ValidacionesFormularios; el backend no acepta sin responsable)
             idResponsable = base?.idResponsable
-                ?: if (usuario.rol == "EJECUTIVO") usuario.idUsuario else null
+                ?: if (usuario.rol == "EJECUTIVO") usuario.idUsuario else s.idResponsable
         )
 
         // Ejecutar el guardado en un hilo de fondo (suspend)
